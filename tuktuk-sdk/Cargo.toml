@@ -17,10 +17,13 @@ path = "src/lib.rs"
 [dependencies]
 anchor-lang = { workspace = true }
 solana-sdk = { workspace = true }
+solana-address-lookup-table-interface = { workspace = true }
+solana-commitment-config = { workspace = true }
+solana-ed25519-program = { workspace = true }
 thiserror = "1"
 serde = { workspace = true }
 solana-client = { workspace = true }
-solana-account-decoder = { version = "2.2.3" }
+solana-account-decoder = { version = "3" }
 solana-clock = { workspace = true }
 futures-core = { version = "0.3.30" }
 futures = { version = "0.3.30" }
@@ -39,14 +42,15 @@ rand = "0.9"
 # For pubsub client
 futures-util = { version = "0.3.31" }
 log = "0.4.20"
-solana-rpc-client-api = { version = "2.2.3" }
-solana-pubkey = { version = "2.2.1" }
+solana-rpc-client-api = { version = "3" }
+solana-pubkey = { version = "2" }
+solana-instruction = { version = "3" }
 tokio-stream = { version = "0.1.16" }
-solana-signature = { version = "2.2.1" }
+solana-signature = { version = "2" }
 tokio-tungstenite = { version = "0.20.1", features = ["rustls-tls-webpki-roots"] }
 tungstenite = { version = "0.20.1", features = ["rustls-tls-webpki-roots"] }
 url = { version = "2.4.1" }
-solana-account-decoder-client-types = { version = "2.2.3" }
+solana-account-decoder-client-types = { version = "3" }
 semver = { version = "1.0.26" }
 tracing = { workspace = true }
 

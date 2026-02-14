@@ -184,7 +184,7 @@ async fn send_transaction_with_rpc_fallback(
     };
     if send_over_rpc {
         if let Err(e) = rpc_client.send_transaction(&transaction).await {
-            match &e.kind {
+            match &*e.kind {
                 ErrorKind::Io(_) | ErrorKind::Reqwest(_) => {
                     // fall through on io error, we will retry the transaction
                 }
@@ -192,26 +192,13 @@ async fn send_transaction_with_rpc_fallback(
                 | ErrorKind::RpcError(RpcError::RpcResponseError {
                     data:
                         RpcResponseErrorData::SendTransactionPreflightFailure(
-                            RpcSimulateTransactionResult {
-                                err: Some(TransactionError::BlockhashNotFound),
-                                ..
-                            },
+                            RpcSimulateTransactionResult { err: Some(_), .. },
                         ),
                     ..
                 }) => {
                     // fall through so that we will resend with another blockhash
                 }
-                ErrorKind::TransactionError(transaction_error)
-                | ErrorKind::RpcError(RpcError::RpcResponseError {
-                    data:
-                        RpcResponseErrorData::SendTransactionPreflightFailure(
-                            RpcSimulateTransactionResult {
-                                err: Some(transaction_error),
-                                ..
-                            },
-                        ),
-                    ..
-                }) => {
+                ErrorKind::TransactionError(transaction_error) => {
                     // if we get other than blockhash not found error the transaction is invalid
                     context.error_map.insert(index, transaction_error.clone());
                 }

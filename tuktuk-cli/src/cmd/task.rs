@@ -15,8 +15,8 @@ use solana_client::{
     rpc_client::GetConfirmedSignaturesForAddress2Config,
     rpc_config::{RpcSimulateTransactionConfig, RpcTransactionConfig},
 };
+use solana_commitment_config::CommitmentLevel;
 use solana_sdk::{
-    commitment_config::CommitmentLevel,
     message::{v0, VersionedMessage},
     pubkey::Pubkey,
     signer::Signer,
@@ -33,6 +33,10 @@ use tuktuk_program::{
 use tuktuk_sdk::prelude::*;
 
 use super::{task_queue::TaskQueueArg, TransactionSource};
+
+fn ap(pk: anchor_lang::prelude::Pubkey) -> solana_sdk::pubkey::Pubkey {
+    solana_sdk::pubkey::Pubkey::from(pk.to_bytes())
+}
 use crate::{
     client::{send_instructions, CliClient},
     cmd::Opts,
@@ -135,7 +139,7 @@ async fn simulate_task(client: &CliClient, task_key: Pubkey) -> Result<Option<Si
         Ok(run_ix) => {
             // Create and simulate the transaction
             let mut updated_instructions = vec![
-                solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(
+                solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(
                     1900000,
                 ),
             ];
@@ -153,9 +157,7 @@ async fn simulate_task(client: &CliClient, task_key: Pubkey) -> Result<Option<Si
                 .simulate_transaction_with_config(
                     &tx,
                     RpcSimulateTransactionConfig {
-                        commitment: Some(
-                            solana_sdk::commitment_config::CommitmentConfig::confirmed(),
-                        ),
+                        commitment: Some(solana_commitment_config::CommitmentConfig::confirmed()),
                         sig_verify: true,
                         ..Default::default()
                     },
@@ -357,7 +359,7 @@ impl TaskCmd {
                                 description: task.description,
                                 trigger: Trigger::from(task.trigger),
                                 crank_reward: task.crank_reward,
-                                rent_refund: task.rent_refund,
+                                rent_refund: ap(task.rent_refund),
                                 simulation_result: None,
                                 transaction: if self.verbose {
                                     Some(TransactionSource::from(task.transaction.clone()))
@@ -524,7 +526,7 @@ impl TaskCmd {
                         tuktuk::task::dequeue_ix(
                             task_queue_pubkey,
                             client.payer.pubkey(),
-                            task.rent_refund,
+                            ap(task.rent_refund),
                             task.id,
                         )
                         .map_err(|e| anyhow!("Failed to dequeue task: {}", e))
@@ -812,7 +814,7 @@ impl TaskCmd {
                     client.rpc_client.clone(),
                     pubsub_client,
                     Duration::from_secs(30),
-                    solana_sdk::commitment_config::CommitmentConfig::confirmed(),
+                    solana_commitment_config::CommitmentConfig::confirmed(),
                 ));
 
                 // Start watching for task updates

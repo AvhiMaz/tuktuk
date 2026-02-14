@@ -159,7 +159,11 @@ impl TimedTask {
                 &self.task,
                 payer.pubkey(),
                 next_available,
-                task_queue.lookup_tables.clone(),
+                task_queue
+                    .lookup_tables
+                    .iter()
+                    .map(|pk| solana_sdk::pubkey::Pubkey::from(pk.to_bytes()))
+                    .collect(),
                 ctx.rpc_client.as_ref(),
             )
             .await

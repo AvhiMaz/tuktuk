@@ -10,7 +10,8 @@ pub mod watcher;
 pub use tuktuk_program;
 
 pub mod prelude {
-    pub use anchor_lang::prelude::*;
+    pub use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
+    pub use solana_sdk::pubkey::Pubkey;
 
     pub use crate::{
         client::{GetAccount, GetAnchorAccount},

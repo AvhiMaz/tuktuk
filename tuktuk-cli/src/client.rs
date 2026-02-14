@@ -8,10 +8,8 @@ use solana_client::{
     },
     tpu_client::TpuClientConfig,
 };
-use solana_sdk::{
-    commitment_config::CommitmentConfig, instruction::Instruction, message::Message,
-    signature::Keypair, signer::Signer,
-};
+use solana_commitment_config::CommitmentConfig;
+use solana_sdk::{instruction::Instruction, message::Message, signature::Keypair, signer::Signer};
 use solana_transaction_utils::{
     pack::pack_instructions_into_transactions, priority_fee::auto_compute_limit_and_price,
 };

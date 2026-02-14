@@ -1,10 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
+use solana_address_lookup_table_interface::state::AddressLookupTable;
 use solana_client::nonblocking::rpc_client::RpcClient;
-use solana_sdk::{
-    address_lookup_table::{state::AddressLookupTable, AddressLookupTableAccount},
-    pubkey::Pubkey,
-};
+use solana_sdk::{message::AddressLookupTableAccount, pubkey::Pubkey};
 use tokio_graceful_shutdown::SubsystemHandle;
 use tracing::info;
 use tuktuk_sdk::client::LookupTableResolver;

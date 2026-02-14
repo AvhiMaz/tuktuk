@@ -51,7 +51,7 @@
 //! on printing messages. The main task then waits for user input before
 //! unsubscribing and waiting on the tasks.
 //!
-//! ```
+//! ```ignore
 //! use anyhow::Result;
 //! use futures_util::StreamExt;
 //! use solana_pubsub_client::nonblocking::pubsub_client::PubsubClient;
@@ -182,7 +182,6 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use solana_account_decoder_client_types::UiAccount;
 use solana_clock::Slot;
-use solana_pubkey::Pubkey;
 use solana_rpc_client_api::{
     config::{
         RpcAccountInfoConfig, RpcBlockSubscribeConfig, RpcBlockSubscribeFilter,
@@ -195,6 +194,7 @@ use solana_rpc_client_api::{
         RpcSignatureResult, RpcVote, SlotInfo, SlotUpdate,
     },
 };
+use solana_sdk::pubkey::Pubkey;
 use solana_signature::Signature;
 use thiserror::Error;
 use tokio::{

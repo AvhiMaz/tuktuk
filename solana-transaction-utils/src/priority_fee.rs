@@ -1,9 +1,8 @@
 use itertools::Itertools;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{
-    address_lookup_table::AddressLookupTableAccount,
     instruction::Instruction,
-    message::{v0, VersionedMessage},
+    message::{v0, AddressLookupTableAccount, VersionedMessage},
     pubkey::Pubkey,
     signature::NullSigner,
     transaction::VersionedTransaction,
@@ -68,11 +67,11 @@ pub trait SetPriorityFees {
 }
 
 pub fn compute_budget_instruction(compute_limit: u32) -> solana_sdk::instruction::Instruction {
-    solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(compute_limit)
+    solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(compute_limit)
 }
 
 pub fn compute_price_instruction(priority_fee: u64) -> solana_sdk::instruction::Instruction {
-    solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_price(priority_fee)
+    solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_price(priority_fee)
 }
 
 pub async fn compute_price_instruction_for_accounts<C: AsRef<RpcClient>>(
@@ -95,13 +94,13 @@ pub async fn compute_budget_for_instructions<C: AsRef<RpcClient>>(
     let mut updated_instructions = instructions.to_vec();
     let mut has_compute_budget = false;
     for ix in &mut updated_instructions {
-        if ix.program_id == solana_sdk::compute_budget::id()
+        if ix.program_id == solana_compute_budget_interface::id()
             && ix.data.first()
-                == solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(0)
+                == solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(0)
                     .data
                     .first()
         {
-            ix.data = solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(
+            ix.data = solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(
                 1900000,
             )
             .data; // Replace limit
@@ -114,7 +113,9 @@ pub async fn compute_budget_for_instructions<C: AsRef<RpcClient>>(
         // Prepend compute budget instruction if none was found
         updated_instructions.insert(
             0,
-            solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(1900000),
+            solana_compute_budget_interface::ComputeBudgetInstruction::set_compute_unit_limit(
+                1900000,
+            ),
         );
     }
 
@@ -175,7 +176,7 @@ pub async fn auto_compute_price<C: AsRef<RpcClient>>(
 
     // Replace or insert compute price instruction
     if let Some(pos) = instructions.iter().position(|ix| {
-        ix.program_id == solana_sdk::compute_budget::id()
+        ix.program_id == solana_compute_budget_interface::id()
             && ix.data.first() == compute_price_ix.data.first()
     }) {
         updated_instructions[pos] = compute_price_ix; // Replace existing
@@ -239,7 +240,7 @@ pub async fn auto_compute_limit_and_price<C: AsRef<RpcClient>>(
 
     // Replace or insert compute budget instruction
     if let Some(pos) = updated_instructions.iter().position(|ix| {
-        ix.program_id == solana_sdk::compute_budget::id()
+        ix.program_id == solana_compute_budget_interface::id()
             && ix.data.first() == compute_budget_ix.data.first()
     }) {
         updated_instructions[pos] = compute_budget_ix; // Replace existing

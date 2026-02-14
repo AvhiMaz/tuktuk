@@ -1,9 +1,16 @@
 use std::{ops::Range, result::Result, sync::Arc};
 
-use anchor_lang::{prelude::*, InstructionData};
+use anchor_lang::prelude::AccountMeta as AnchorAccountMeta;
+use anchor_lang::{
+    prelude::Pubkey as AnchorPubkey, AccountDeserialize, InstructionData, ToAccountMetas,
+};
 use futures::{future::BoxFuture, Stream, StreamExt};
 use itertools::Itertools;
-use solana_sdk::{hash::hash, instruction::Instruction};
+use solana_sdk::{
+    hash::hash,
+    instruction::{AccountMeta, Instruction},
+    pubkey::Pubkey,
+};
 use tokio::sync::Mutex;
 use tuktuk_program::*;
 
@@ -12,32 +19,68 @@ use crate::{
     watcher::{PubsubTracker, UpdateType},
 };
 
+// Conversion helpers between anchor (solana-program v2.x) Pubkey and solana-sdk v3 Pubkey.
+fn to_anchor(pk: &Pubkey) -> AnchorPubkey {
+    AnchorPubkey::new_from_array(pk.to_bytes())
+}
+
+fn from_anchor(pk: AnchorPubkey) -> Pubkey {
+    Pubkey::new_from_array(pk.to_bytes())
+}
+
+fn build_ix(
+    program_id: &AnchorPubkey,
+    metas: Vec<AnchorAccountMeta>,
+    data: Vec<u8>,
+) -> Instruction {
+    Instruction {
+        program_id: from_anchor(*program_id),
+        accounts: metas
+            .into_iter()
+            .map(|m| AccountMeta {
+                pubkey: from_anchor(m.pubkey),
+                is_signer: m.is_signer,
+                is_writable: m.is_writable,
+            })
+            .collect(),
+        data,
+    }
+}
+
 fn hash_name(name: &str) -> [u8; 32] {
     hash(name.as_bytes()).to_bytes()
 }
 
 pub fn config_key() -> Pubkey {
-    Pubkey::find_program_address(&[b"tuktuk_config"], &tuktuk::ID).0
+    from_anchor(AnchorPubkey::find_program_address(&[b"tuktuk_config"], &tuktuk::ID).0)
 }
 
 pub fn task_queue_name_mapping_key(config_key: &Pubkey, name: &str) -> Pubkey {
-    Pubkey::find_program_address(
-        &[
-            b"task_queue_name_mapping",
-            config_key.as_ref(),
-            &hash_name(name),
-        ],
-        &tuktuk::ID,
+    from_anchor(
+        AnchorPubkey::find_program_address(
+            &[
+                b"task_queue_name_mapping",
+                config_key.to_bytes().as_ref(),
+                &hash_name(name),
+            ],
+            &tuktuk::ID,
+        )
+        .0,
     )
-    .0
 }
 
 pub fn custom_signer_key(task_queue: &Pubkey, signer_seeds: &[&[u8]]) -> Pubkey {
-    Pubkey::find_program_address(
-        &[&[b"custom", task_queue.as_ref()], signer_seeds].concat(),
-        &tuktuk::ID,
+    from_anchor(
+        AnchorPubkey::find_program_address(
+            &[
+                &[b"custom", task_queue.to_bytes().as_ref() as &[u8]],
+                signer_seeds,
+            ]
+            .concat(),
+            &tuktuk::ID,
+        )
+        .0,
     )
-    .0
 }
 
 #[derive(Debug)]
@@ -54,25 +97,23 @@ pub fn create_config(
 ) -> Result<Instruction, Error> {
     let config_key = config_key();
 
-    let create_ix = Instruction {
-        program_id: tuktuk::ID,
-        accounts: tuktuk::client::accounts::InitializeTuktukConfigV0 {
-            payer,
-            approver: payer,
-            authority: authority.unwrap_or(payer),
-            tuktuk_config: config_key,
-            system_program: solana_sdk::system_program::ID,
+    Ok(build_ix(
+        &tuktuk::ID,
+        tuktuk::client::accounts::InitializeTuktukConfigV0 {
+            payer: to_anchor(&payer),
+            approver: to_anchor(&payer),
+            authority: to_anchor(&authority.unwrap_or(payer)),
+            tuktuk_config: to_anchor(&config_key),
+            system_program: anchor_lang::system_program::ID,
         }
         .to_account_metas(None),
-        data: tuktuk::client::args::InitializeTuktukConfigV0 { args }.data(),
-    };
-    Ok(create_ix)
+        tuktuk::client::args::InitializeTuktukConfigV0 { args }.data(),
+    ))
 }
 
 pub mod cron {
     use anchor_lang::{InstructionData, ToAccountMetas};
     use itertools::Itertools;
-    use solana_sdk::{instruction::Instruction, pubkey::Pubkey};
     use tuktuk_program::{
         cron::{
             self,
@@ -83,43 +124,69 @@ pub mod cron {
         TaskQueueV0,
     };
 
-    use super::{hash_name, task, task_queue::task_queue_authority_key};
+    use super::{
+        build_ix, from_anchor, hash_name, task, task_queue::task_queue_authority_key, to_anchor,
+    };
     use crate::{client::GetAnchorAccount, error::Error};
+    use anchor_lang::prelude::Pubkey as AnchorPubkey;
+    use solana_sdk::{instruction::Instruction, pubkey::Pubkey};
 
     pub fn user_cron_jobs_key(authority: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(&[b"user_cron_jobs", authority.as_ref()], &ID).0
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[b"user_cron_jobs", authority.to_bytes().as_ref()],
+                &ID,
+            )
+            .0,
+        )
     }
 
     pub fn cron_job_key(authority: &Pubkey, cron_job_id: u32) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"cron_job",
-                authority.as_ref(),
-                &cron_job_id.to_le_bytes()[..],
-            ],
-            &cron::ID,
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    b"cron_job",
+                    authority.to_bytes().as_ref(),
+                    &cron_job_id.to_le_bytes()[..],
+                ],
+                &cron::ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn name_mapping_key(authority: &Pubkey, name: &str) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"cron_job_name_mapping",
-                authority.as_ref(),
-                &hash_name(name),
-            ],
-            &cron::ID,
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    b"cron_job_name_mapping",
+                    authority.to_bytes().as_ref(),
+                    &hash_name(name),
+                ],
+                &cron::ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn task_return_account_1_key(cron_job: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(&[b"task_return_account_1", cron_job.as_ref()], &cron::ID).0
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[b"task_return_account_1", cron_job.to_bytes().as_ref()],
+                &cron::ID,
+            )
+            .0,
+        )
     }
 
     pub fn task_return_account_2_key(cron_job: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(&[b"task_return_account_2", cron_job.as_ref()], &cron::ID).0
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[b"task_return_account_2", cron_job.to_bytes().as_ref()],
+                &cron::ID,
+            )
+            .0,
+        )
     }
 
     pub fn keys(authority: &Pubkey, user_cron_jobs: &UserCronJobsV0) -> Result<Vec<Pubkey>, Error> {
@@ -141,26 +208,29 @@ pub mod cron {
         task_id: u16,
         args: InitializeCronJobArgsV0,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: ID,
-            accounts: cron::client::accounts::InitializeCronJobV0 {
-                task_queue: task_queue_key,
-                payer,
-                system_program: solana_sdk::system_program::ID,
-                authority,
-                user_cron_jobs: user_crons_key,
-                cron_job: cron_job_key,
-                cron_job_name_mapping: self::name_mapping_key(&authority, &args.name),
-                task: task::key(&task_queue_key, task_id),
+        Ok(build_ix(
+            &ID,
+            cron::client::accounts::InitializeCronJobV0 {
+                task_queue: to_anchor(&task_queue_key),
+                payer: to_anchor(&payer),
+                system_program: anchor_lang::system_program::ID,
+                authority: to_anchor(&authority),
+                user_cron_jobs: to_anchor(&user_crons_key),
+                cron_job: to_anchor(&cron_job_key),
+                cron_job_name_mapping: to_anchor(&self::name_mapping_key(&authority, &args.name)),
+                task: to_anchor(&task::key(&task_queue_key, task_id)),
                 tuktuk_program: tuktuk_program::tuktuk::ID,
-                queue_authority,
-                task_return_account_1: self::task_return_account_1_key(&cron_job_key),
-                task_return_account_2: self::task_return_account_2_key(&cron_job_key),
-                task_queue_authority: task_queue_authority_key(&task_queue_key, &queue_authority),
+                queue_authority: to_anchor(&queue_authority),
+                task_return_account_1: to_anchor(&self::task_return_account_1_key(&cron_job_key)),
+                task_return_account_2: to_anchor(&self::task_return_account_2_key(&cron_job_key)),
+                task_queue_authority: to_anchor(&task_queue_authority_key(
+                    &task_queue_key,
+                    &queue_authority,
+                )),
             }
             .to_account_metas(None),
-            data: cron::client::args::InitializeCronJobV0 { args }.data(),
-        })
+            cron::client::args::InitializeCronJobV0 { args }.data(),
+        ))
     }
 
     pub async fn create<C: GetAnchorAccount>(
@@ -205,21 +275,21 @@ pub mod cron {
         user_crons_key: Pubkey,
         name: String,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: cron::ID,
-            accounts: cron::client::accounts::CloseCronJobV0 {
-                rent_refund,
-                authority,
-                user_cron_jobs: user_crons_key,
-                cron_job: cron_job_key,
-                cron_job_name_mapping: self::name_mapping_key(&authority, &name),
-                system_program: solana_sdk::system_program::ID,
-                task_return_account_1: self::task_return_account_1_key(&cron_job_key),
-                task_return_account_2: self::task_return_account_2_key(&cron_job_key),
+        Ok(build_ix(
+            &cron::ID,
+            cron::client::accounts::CloseCronJobV0 {
+                rent_refund: to_anchor(&rent_refund),
+                authority: to_anchor(&authority),
+                user_cron_jobs: to_anchor(&user_crons_key),
+                cron_job: to_anchor(&cron_job_key),
+                cron_job_name_mapping: to_anchor(&self::name_mapping_key(&authority, &name)),
+                system_program: anchor_lang::system_program::ID,
+                task_return_account_1: to_anchor(&self::task_return_account_1_key(&cron_job_key)),
+                task_return_account_2: to_anchor(&self::task_return_account_2_key(&cron_job_key)),
             }
             .to_account_metas(None),
-            data: cron::client::args::CloseCronJobV0 {}.data(),
-        })
+            cron::client::args::CloseCronJobV0 {}.data(),
+        ))
     }
 
     pub async fn close<C: GetAnchorAccount>(
@@ -254,27 +324,30 @@ pub mod cron {
         task_queue_key: Pubkey,
         task_id: u16,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: ID,
-            accounts: cron::client::accounts::RequeueCronTaskV0 {
-                cron_job: cron_job_key,
-                task_queue: task_queue_key,
-                task: task::key(&task_queue_key, task_id),
-                system_program: solana_sdk::system_program::ID,
-                payer,
-                authority,
-                queue_authority,
-                task_queue_authority: task_queue_authority_key(&task_queue_key, &queue_authority),
-                task_return_account_1: self::task_return_account_1_key(&cron_job_key),
-                task_return_account_2: self::task_return_account_2_key(&cron_job_key),
+        Ok(build_ix(
+            &ID,
+            cron::client::accounts::RequeueCronTaskV0 {
+                cron_job: to_anchor(&cron_job_key),
+                task_queue: to_anchor(&task_queue_key),
+                task: to_anchor(&task::key(&task_queue_key, task_id)),
+                system_program: anchor_lang::system_program::ID,
+                payer: to_anchor(&payer),
+                authority: to_anchor(&authority),
+                queue_authority: to_anchor(&queue_authority),
+                task_queue_authority: to_anchor(&task_queue_authority_key(
+                    &task_queue_key,
+                    &queue_authority,
+                )),
+                task_return_account_1: to_anchor(&self::task_return_account_1_key(&cron_job_key)),
+                task_return_account_2: to_anchor(&self::task_return_account_2_key(&cron_job_key)),
                 tuktuk_program: tuktuk_program::tuktuk::ID,
             }
             .to_account_metas(None),
-            data: cron::client::args::RequeueCronTaskV0 {
+            cron::client::args::RequeueCronTaskV0 {
                 args: RequeueCronTaskArgsV0 { task_id },
             }
             .data(),
-        })
+        ))
     }
 
     pub async fn requeue<C: GetAnchorAccount>(
@@ -287,7 +360,7 @@ pub mod cron {
             .anchor_account(&cron_job_key)
             .await?
             .ok_or_else(|| Error::AccountNotFound)?;
-        let task_queue_key = cron_job.task_queue;
+        let task_queue_key = from_anchor(cron_job.task_queue);
         let task_queue: TaskQueueV0 = client
             .anchor_account(&task_queue_key)
             .await?
@@ -295,7 +368,7 @@ pub mod cron {
 
         requeue_ix(
             payer,
-            cron_job.authority,
+            from_anchor(cron_job.authority),
             queue_authority,
             cron_job_key,
             task_queue_key,
@@ -307,25 +380,30 @@ pub mod cron {
 pub mod cron_job_transaction {
     use anchor_lang::{InstructionData, ToAccountMetas};
     use itertools::Itertools;
-    use solana_sdk::{instruction::Instruction, pubkey::Pubkey};
     use tuktuk_program::cron::{
         self,
         accounts::CronJobV0,
         types::{AddCronTransactionArgsV0, RemoveCronTransactionArgsV0},
     };
 
+    use super::{build_ix, to_anchor};
     use crate::error::Error;
+    use anchor_lang::prelude::Pubkey as AnchorPubkey;
+    use solana_sdk::{instruction::Instruction, pubkey::Pubkey};
 
     pub fn key(cron_job_key: &Pubkey, cron_job_transaction_id: u32) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"cron_job_transaction",
-                cron_job_key.as_ref(),
-                &cron_job_transaction_id.to_le_bytes()[..],
-            ],
-            &cron::ID,
+        use super::from_anchor;
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    b"cron_job_transaction",
+                    cron_job_key.to_bytes().as_ref(),
+                    &cron_job_transaction_id.to_le_bytes()[..],
+                ],
+                &cron::ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn keys(cron_job_key: &Pubkey, cron_job: &CronJobV0) -> Result<Vec<Pubkey>, Error> {
@@ -345,18 +423,18 @@ pub mod cron_job_transaction {
 
         Ok((
             cron_job_transaction_key,
-            Instruction {
-                program_id: cron::ID,
-                accounts: cron::client::accounts::AddCronTransactionV0 {
-                    payer,
-                    cron_job: cron_job_key,
-                    cron_job_transaction: cron_job_transaction_key,
-                    system_program: solana_sdk::system_program::ID,
-                    authority: payer,
+            build_ix(
+                &cron::ID,
+                cron::client::accounts::AddCronTransactionV0 {
+                    payer: to_anchor(&payer),
+                    cron_job: to_anchor(&cron_job_key),
+                    cron_job_transaction: to_anchor(&cron_job_transaction_key),
+                    system_program: anchor_lang::system_program::ID,
+                    authority: to_anchor(&payer),
                 }
                 .to_account_metas(None),
-                data: cron::client::args::AddCronTransactionV0 { args }.data(),
-            },
+                cron::client::args::AddCronTransactionV0 { args }.data(),
+            ),
         ))
     }
 
@@ -367,18 +445,18 @@ pub mod cron_job_transaction {
     ) -> Result<Instruction, Error> {
         let cron_job_transaction_key = self::key(&cron_job_key, args.index);
 
-        Ok(Instruction {
-            program_id: cron::ID,
-            accounts: cron::client::accounts::RemoveCronTransactionV0 {
-                rent_refund: payer,
-                authority: payer,
-                cron_job: cron_job_key,
-                cron_job_transaction: cron_job_transaction_key,
-                system_program: solana_sdk::system_program::ID,
+        Ok(build_ix(
+            &cron::ID,
+            cron::client::accounts::RemoveCronTransactionV0 {
+                rent_refund: to_anchor(&payer),
+                authority: to_anchor(&payer),
+                cron_job: to_anchor(&cron_job_key),
+                cron_job_transaction: to_anchor(&cron_job_transaction_key),
+                system_program: anchor_lang::system_program::ID,
             }
             .to_account_metas(None),
-            data: cron::client::args::RemoveCronTransactionV0 { args }.data(),
-        })
+            cron::client::args::RemoveCronTransactionV0 { args }.data(),
+        ))
     }
 }
 
@@ -425,31 +503,37 @@ pub mod task_queue {
     }
 
     pub fn key(config_key: &Pubkey, next_task_queue_id: u32) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"task_queue",
-                config_key.as_ref(),
-                &next_task_queue_id.to_le_bytes()[..],
-            ],
-            &tuktuk::ID,
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    b"task_queue",
+                    config_key.to_bytes().as_ref(),
+                    &next_task_queue_id.to_le_bytes()[..],
+                ],
+                &tuktuk::ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn task_queue_authority_key(task_queue_key: &Pubkey, queue_authority: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                b"task_queue_authority",
-                task_queue_key.as_ref(),
-                queue_authority.as_ref(),
-            ],
-            &tuktuk::ID,
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    b"task_queue_authority",
+                    task_queue_key.to_bytes().as_ref(),
+                    queue_authority.to_bytes().as_ref(),
+                ],
+                &tuktuk::ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn queue_authority_key(program_id: &Pubkey) -> Pubkey {
-        Pubkey::find_program_address(&[b"queue_authority"], program_id).0
+        from_anchor(
+            AnchorPubkey::find_program_address(&[b"queue_authority"], &to_anchor(program_id)).0,
+        )
     }
 
     pub fn keys(config_key: &Pubkey, config: &TuktukConfigV0) -> Result<Vec<Pubkey>, Error> {
@@ -474,19 +558,22 @@ pub mod task_queue {
 
         Ok((
             queue_key,
-            Instruction {
-                program_id: tuktuk::ID,
-                accounts: tuktuk::client::accounts::InitializeTaskQueueV0 {
-                    task_queue: queue_key,
-                    payer,
-                    system_program: solana_sdk::system_program::ID,
-                    tuktuk_config: config_key,
-                    update_authority: update_authority.unwrap_or(payer),
-                    task_queue_name_mapping: task_queue_name_mapping_key(&config_key, &args.name),
+            build_ix(
+                &tuktuk::ID,
+                tuktuk::client::accounts::InitializeTaskQueueV0 {
+                    task_queue: to_anchor(&queue_key),
+                    payer: to_anchor(&payer),
+                    system_program: anchor_lang::system_program::ID,
+                    tuktuk_config: to_anchor(&config_key),
+                    update_authority: to_anchor(&update_authority.unwrap_or(payer)),
+                    task_queue_name_mapping: to_anchor(&task_queue_name_mapping_key(
+                        &config_key,
+                        &args.name,
+                    )),
                 }
                 .to_account_metas(None),
-                data: tuktuk::client::args::InitializeTaskQueueV0 { args }.data(),
-            },
+                tuktuk::client::args::InitializeTaskQueueV0 { args }.data(),
+            ),
         ))
     }
 
@@ -496,19 +583,22 @@ pub mod task_queue {
         queue_authority: Pubkey,
         update_authority: Pubkey,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: tuktuk::ID,
-            accounts: tuktuk::client::accounts::AddQueueAuthorityV0 {
-                task_queue: task_queue_key,
-                queue_authority,
-                payer,
-                update_authority,
-                task_queue_authority: task_queue_authority_key(&task_queue_key, &queue_authority),
-                system_program: solana_sdk::system_program::ID,
+        Ok(build_ix(
+            &tuktuk::ID,
+            tuktuk::client::accounts::AddQueueAuthorityV0 {
+                task_queue: to_anchor(&task_queue_key),
+                queue_authority: to_anchor(&queue_authority),
+                payer: to_anchor(&payer),
+                update_authority: to_anchor(&update_authority),
+                task_queue_authority: to_anchor(&task_queue_authority_key(
+                    &task_queue_key,
+                    &queue_authority,
+                )),
+                system_program: anchor_lang::system_program::ID,
             }
             .to_account_metas(None),
-            data: tuktuk::client::args::AddQueueAuthorityV0 {}.data(),
-        })
+            tuktuk::client::args::AddQueueAuthorityV0 {}.data(),
+        ))
     }
 
     pub async fn add_queue_authority<C: GetAnchorAccount>(
@@ -526,7 +616,7 @@ pub mod task_queue {
             payer,
             task_queue_key,
             queue_authority,
-            task_queue.update_authority,
+            from_anchor(task_queue.update_authority),
         )
     }
 
@@ -537,19 +627,22 @@ pub mod task_queue {
         queue_authority: Pubkey,
         update_authority: Pubkey,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: tuktuk::ID,
-            accounts: tuktuk::client::accounts::RemoveQueueAuthorityV0 {
-                task_queue: task_queue_key,
-                queue_authority,
-                payer,
-                update_authority,
-                task_queue_authority: task_queue_authority_key(&task_queue_key, &queue_authority),
-                rent_refund,
+        Ok(build_ix(
+            &tuktuk::ID,
+            tuktuk::client::accounts::RemoveQueueAuthorityV0 {
+                task_queue: to_anchor(&task_queue_key),
+                queue_authority: to_anchor(&queue_authority),
+                payer: to_anchor(&payer),
+                update_authority: to_anchor(&update_authority),
+                task_queue_authority: to_anchor(&task_queue_authority_key(
+                    &task_queue_key,
+                    &queue_authority,
+                )),
+                rent_refund: to_anchor(&rent_refund),
             }
             .to_account_metas(None),
-            data: tuktuk::client::args::RemoveQueueAuthorityV0 {}.data(),
-        })
+            tuktuk::client::args::RemoveQueueAuthorityV0 {}.data(),
+        ))
     }
 
     pub async fn remove_queue_authority<C: GetAnchorAccount>(
@@ -568,7 +661,7 @@ pub mod task_queue {
             payer,
             task_queue_key,
             queue_authority,
-            task_queue.update_authority,
+            from_anchor(task_queue.update_authority),
         )
     }
 
@@ -584,20 +677,23 @@ pub mod task_queue {
             .await?
             .ok_or_else(|| Error::AccountNotFound)?;
 
-        Ok(Instruction {
-            program_id: tuktuk::ID,
-            accounts: tuktuk::client::accounts::CloseTaskQueueV0 {
-                task_queue: task_queue_key,
-                rent_refund,
-                task_queue_name_mapping: task_queue_name_mapping_key(&config_key, &queue.name),
-                payer,
-                system_program: solana_sdk::system_program::ID,
-                tuktuk_config: config_key,
+        Ok(build_ix(
+            &tuktuk::ID,
+            tuktuk::client::accounts::CloseTaskQueueV0 {
+                task_queue: to_anchor(&task_queue_key),
+                rent_refund: to_anchor(&rent_refund),
+                task_queue_name_mapping: to_anchor(&task_queue_name_mapping_key(
+                    &config_key,
+                    &queue.name,
+                )),
+                payer: to_anchor(&payer),
+                system_program: anchor_lang::system_program::ID,
+                tuktuk_config: to_anchor(&config_key),
                 update_authority: queue.update_authority,
             }
             .to_account_metas(None),
-            data: tuktuk::client::args::CloseTaskQueueV0 {}.data(),
-        })
+            tuktuk::client::args::CloseTaskQueueV0 {}.data(),
+        ))
     }
 
     pub async fn update<C: GetAnchorAccount>(
@@ -614,7 +710,7 @@ pub mod task_queue {
         update_ix(
             payer,
             task_queue_key,
-            Some(task_queue.update_authority),
+            Some(from_anchor(task_queue.update_authority)),
             args,
         )
     }
@@ -625,17 +721,17 @@ pub mod task_queue {
         update_authority: Option<Pubkey>,
         args: UpdateTaskQueueArgsV0,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: tuktuk::ID,
-            accounts: tuktuk::client::accounts::UpdateTaskQueueV0 {
-                task_queue: task_queue_key,
-                payer,
-                system_program: solana_sdk::system_program::ID,
-                update_authority: update_authority.unwrap_or(payer),
+        Ok(build_ix(
+            &tuktuk::ID,
+            tuktuk::client::accounts::UpdateTaskQueueV0 {
+                task_queue: to_anchor(&task_queue_key),
+                payer: to_anchor(&payer),
+                system_program: anchor_lang::system_program::ID,
+                update_authority: to_anchor(&update_authority.unwrap_or(payer)),
             }
             .to_account_metas(None),
-            data: tuktuk::client::args::UpdateTaskQueueV0 { args }.data(),
-        })
+            tuktuk::client::args::UpdateTaskQueueV0 { args }.data(),
+        ))
     }
 
     pub async fn on_new<'a, C: GetAnchorAccount>(
@@ -697,6 +793,7 @@ pub struct TaskUpdate {
 pub mod task {
     use std::{collections::HashMap, time::Duration};
 
+    use anchor_lang::prelude::Pubkey as AnchorPubkey;
     use anchor_lang::{AccountDeserialize, InstructionData, ToAccountMetas};
     use futures::{future::BoxFuture, stream::unfold, Stream, StreamExt};
     use itertools::Itertools;
@@ -704,7 +801,9 @@ pub mod task {
     use tuktuk_program::TaskV0;
 
     use super::{
+        build_ix, from_anchor,
         task_queue::task_queue_authority_key,
+        to_anchor,
         tuktuk::{self, accounts::TaskQueueV0, ID},
         types::QueueTaskArgsV0,
         TaskUpdate,
@@ -716,15 +815,17 @@ pub mod task {
     };
 
     pub fn key(queue_key: &Pubkey, task_id: u16) -> Pubkey {
-        Pubkey::find_program_address(
-            &[
-                "task".as_bytes(),
-                queue_key.as_ref(),
-                &task_id.to_le_bytes()[..],
-            ],
-            &ID,
+        from_anchor(
+            AnchorPubkey::find_program_address(
+                &[
+                    "task".as_bytes(),
+                    queue_key.to_bytes().as_ref(),
+                    &task_id.to_le_bytes()[..],
+                ],
+                &ID,
+            )
+            .0,
         )
-        .0
     }
 
     pub fn keys(queue_key: &Pubkey, task_queue: &TaskQueueV0) -> Result<Vec<Pubkey>, Error> {
@@ -752,22 +853,22 @@ pub mod task {
 
         Ok((
             task_key,
-            Instruction {
-                program_id: ID,
-                accounts: tuktuk::client::accounts::QueueTaskV0 {
-                    task_queue: task_queue_key,
-                    payer,
-                    system_program: solana_sdk::system_program::ID,
-                    task: task_key,
-                    task_queue_authority: task_queue_authority_key(
+            build_ix(
+                &ID,
+                tuktuk::client::accounts::QueueTaskV0 {
+                    task_queue: to_anchor(&task_queue_key),
+                    payer: to_anchor(&payer),
+                    system_program: anchor_lang::system_program::ID,
+                    task: to_anchor(&task_key),
+                    task_queue_authority: to_anchor(&task_queue_authority_key(
                         &task_queue_key,
                         &queue_authority,
-                    ),
-                    queue_authority,
+                    )),
+                    queue_authority: to_anchor(&queue_authority),
                 }
                 .to_account_metas(None),
-                data: tuktuk::client::args::QueueTaskV0 { args }.data(),
-            },
+                tuktuk::client::args::QueueTaskV0 { args }.data(),
+            ),
         ))
     }
 
@@ -913,18 +1014,21 @@ pub mod task {
         rent_refund: Pubkey,
         index: u16,
     ) -> Result<Instruction, Error> {
-        Ok(Instruction {
-            program_id: ID,
-            accounts: tuktuk::client::accounts::DequeueTaskV0 {
-                task_queue: task_queue_key,
-                rent_refund,
-                task: self::key(&task_queue_key, index),
-                task_queue_authority: task_queue_authority_key(&task_queue_key, &queue_authority),
-                queue_authority,
+        Ok(build_ix(
+            &ID,
+            tuktuk::client::accounts::DequeueTaskV0 {
+                task_queue: to_anchor(&task_queue_key),
+                rent_refund: to_anchor(&rent_refund),
+                task: to_anchor(&self::key(&task_queue_key, index)),
+                task_queue_authority: to_anchor(&task_queue_authority_key(
+                    &task_queue_key,
+                    &queue_authority,
+                )),
+                queue_authority: to_anchor(&queue_authority),
             }
             .to_account_metas(None),
-            data: tuktuk::client::args::DequeueTaskV0 {}.data(),
-        })
+            tuktuk::client::args::DequeueTaskV0 {}.data(),
+        ))
     }
 
     pub async fn dequeue<C: GetAnchorAccount>(
@@ -938,6 +1042,11 @@ pub mod task {
             .await?
             .ok_or_else(|| Error::AccountNotFound)?;
 
-        self::dequeue_ix(task_queue_key, queue_authority, task.rent_refund, index)
+        self::dequeue_ix(
+            task_queue_key,
+            queue_authority,
+            from_anchor(task.rent_refund),
+            index,
+        )
     }
 }

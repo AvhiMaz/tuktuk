@@ -94,7 +94,10 @@ pub struct Account {
 impl From<TransactionSourceV0> for TransactionSource {
     fn from(source: TransactionSourceV0) -> Self {
         match source {
-            TransactionSourceV0::RemoteV0 { url, signer } => Self::RemoteV0 { url, signer },
+            TransactionSourceV0::RemoteV0 { url, signer } => Self::RemoteV0 {
+                url,
+                signer: Pubkey::from(signer.to_bytes()),
+            },
             TransactionSourceV0::CompiledV0(transaction) => Self::CompiledV0 {
                 transaction: transaction.into(),
             },
@@ -110,12 +113,14 @@ impl From<CompiledTransactionV0> for CompiledTransaction {
                 .into_iter()
                 .map(|i| Instruction {
                     data: i.data,
-                    program_id: transaction.accounts[i.program_id_index as usize],
+                    program_id: Pubkey::from(
+                        transaction.accounts[i.program_id_index as usize].to_bytes(),
+                    ),
                     accounts: i
                         .accounts
                         .into_iter()
                         .map(|index| Account {
-                            pubkey: transaction.accounts[index as usize],
+                            pubkey: Pubkey::from(transaction.accounts[index as usize].to_bytes()),
                             is_signer: index
                                 < transaction.num_ro_signers + transaction.num_rw_signers,
                             is_writable: index < transaction.num_rw_signers

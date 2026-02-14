@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use solana_sdk::{address_lookup_table::AddressLookupTableAccount, pubkey::Pubkey};
+use solana_sdk::{message::AddressLookupTableAccount, pubkey::Pubkey};
 use tuktuk_program::TaskQueueV0;
 
 use crate::sync::ResponseSender;

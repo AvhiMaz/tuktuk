@@ -3,11 +3,9 @@ use std::{marker::Send, sync::Arc};
 use anchor_lang::AccountDeserialize;
 use futures::{stream, StreamExt, TryFutureExt, TryStreamExt};
 use itertools::Itertools;
+use solana_address_lookup_table_interface::state::AddressLookupTable;
 pub use solana_client::nonblocking::rpc_client::RpcClient as SolanaRpcClient;
-use solana_sdk::{
-    account::Account, address_lookup_table::state::AddressLookupTable,
-    message::AddressLookupTableAccount, pubkey::Pubkey,
-};
+use solana_sdk::{account::Account, message::AddressLookupTableAccount, pubkey::Pubkey};
 
 use crate::error::Error;
 
@@ -55,9 +53,9 @@ impl GetAccount for SolanaRpcClient {
                 .collect_vec())
         }
 
-        stream::iter(pubkeys.to_vec())
+        stream::iter(pubkeys.iter().copied())
             .chunks(100)
-            .map(|key_chunk| async move { get_accounts(self, &key_chunk).await })
+            .map(|chunk| async move { get_accounts(self, &chunk).await })
             .buffered(5)
             .try_concat()
             .await
@@ -85,9 +83,14 @@ impl LookupTableResolver for SolanaRpcClient {
             .filter_map(|(maybe_acc, pubkey)| {
                 maybe_acc.map(|acc| {
                     let lut = AddressLookupTable::deserialize(&acc.data).map_err(Error::from)?;
+                    let addresses: Vec<Pubkey> = lut
+                        .addresses
+                        .iter()
+                        .map(|a| Pubkey::new_from_array(a.to_bytes()))
+                        .collect();
                     Ok(AddressLookupTableAccount {
                         key: *pubkey,
-                        addresses: lut.addresses.to_vec(),
+                        addresses,
                     })
                 })
             })

@@ -2,9 +2,8 @@ use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use serde::Serialize;
-use solana_sdk::{
-    instruction::Instruction, pubkey::Pubkey, signer::Signer, system_instruction::transfer,
-};
+use solana_sdk::{instruction::Instruction, pubkey::Pubkey, signer::Signer};
+use solana_system_interface::instruction::transfer;
 use tuktuk::cron;
 use tuktuk_program::cron::{
     accounts::{CronJobNameMappingV0, CronJobV0, UserCronJobsV0},
@@ -13,6 +12,10 @@ use tuktuk_program::cron::{
 use tuktuk_sdk::prelude::*;
 
 use super::task_queue::TaskQueueArg;
+
+fn ap(pk: anchor_lang::prelude::Pubkey) -> Pubkey {
+    Pubkey::from(pk.to_bytes())
+}
 use crate::{
     client::{send_instructions, CliClient},
     cmd::Opts,
@@ -96,7 +99,7 @@ impl CronArg {
                 .anchor_account(&cron::name_mapping_key(&authority, name))
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("Cron job name mapping not found"))?;
-            Ok(Some(mapping.cron_job))
+            Ok(Some(Pubkey::from(mapping.cron_job.to_bytes())))
         } else {
             Ok(None)
         }
@@ -178,9 +181,9 @@ impl CronCmd {
                     pubkey: key,
                     id: cron_job.id,
                     name: name.clone(),
-                    user_cron_jobs: cron_job.user_cron_jobs,
-                    task_queue: cron_job.task_queue,
-                    authority: cron_job.authority,
+                    user_cron_jobs: ap(cron_job.user_cron_jobs),
+                    task_queue: ap(cron_job.task_queue),
+                    authority: ap(cron_job.authority),
                     free_tasks_per_transaction: cron_job.free_tasks_per_transaction,
                     schedule: cron_job.schedule,
                     current_exec_ts: cron_job.current_exec_ts,
@@ -189,7 +192,7 @@ impl CronCmd {
                     balance: cron_job_balance,
                     num_tasks_per_queue_call: *num_tasks_per_queue_call,
                     removed_from_queue: cron_job.removed_from_queue,
-                    next_schedule_task: cron_job.next_schedule_task,
+                    next_schedule_task: ap(cron_job.next_schedule_task),
                 })?;
             }
             Cmd::Get { cron } => {
@@ -207,9 +210,9 @@ impl CronCmd {
                 let serializable = CronJob {
                     pubkey: cron_job_key,
                     id: cron_job.id,
-                    user_cron_jobs: cron_job.user_cron_jobs,
-                    task_queue: cron_job.task_queue,
-                    authority: cron_job.authority,
+                    user_cron_jobs: ap(cron_job.user_cron_jobs),
+                    task_queue: ap(cron_job.task_queue),
+                    authority: ap(cron_job.authority),
                     free_tasks_per_transaction: cron_job.free_tasks_per_transaction,
                     schedule: cron_job.schedule,
                     current_exec_ts: cron_job.current_exec_ts,
@@ -219,7 +222,7 @@ impl CronCmd {
                     balance: cron_job_balance,
                     num_tasks_per_queue_call: cron_job.num_tasks_per_queue_call,
                     removed_from_queue: cron_job.removed_from_queue,
-                    next_schedule_task: cron_job.next_schedule_task,
+                    next_schedule_task: ap(cron_job.next_schedule_task),
                 };
                 print_json(&serializable)?;
             }
@@ -291,7 +294,7 @@ impl CronCmd {
                     client.as_ref(),
                     cron_job_key,
                     client.payer.pubkey(),
-                    Some(cron_job.authority),
+                    Some(ap(cron_job.authority)),
                     Some(client.payer.pubkey()),
                 )
                 .await?;
@@ -326,9 +329,9 @@ impl CronCmd {
                         json_cron_jobs.push(CronJob {
                             pubkey,
                             id: cron_job.id,
-                            user_cron_jobs: cron_job.user_cron_jobs,
-                            task_queue: cron_job.task_queue,
-                            authority: cron_job.authority,
+                            user_cron_jobs: ap(cron_job.user_cron_jobs),
+                            task_queue: ap(cron_job.task_queue),
+                            authority: ap(cron_job.authority),
                             free_tasks_per_transaction: cron_job.free_tasks_per_transaction,
                             schedule: cron_job.schedule,
                             current_exec_ts: cron_job.current_exec_ts,
@@ -338,7 +341,7 @@ impl CronCmd {
                             name: cron_job.name,
                             balance: cron_job_balance,
                             num_tasks_per_queue_call: cron_job.num_tasks_per_queue_call,
-                            next_schedule_task: cron_job.next_schedule_task,
+                            next_schedule_task: ap(cron_job.next_schedule_task),
                         });
                     }
                 }

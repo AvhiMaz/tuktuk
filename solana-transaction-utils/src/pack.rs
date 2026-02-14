@@ -1,11 +1,10 @@
 use crate::error::Error;
 use itertools::Itertools;
+use solana_compute_budget_interface::ComputeBudgetInstruction;
 use solana_sdk::{
-    address_lookup_table::AddressLookupTableAccount,
-    compute_budget::ComputeBudgetInstruction,
     hash::Hash,
     instruction::Instruction,
-    message::{v0, VersionedMessage},
+    message::{v0, AddressLookupTableAccount, VersionedMessage},
     pubkey::Pubkey,
     signature::NullSigner,
     transaction::VersionedTransaction,

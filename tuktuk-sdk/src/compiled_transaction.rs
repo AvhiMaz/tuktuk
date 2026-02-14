@@ -1,18 +1,35 @@
 use std::{collections::HashSet, result::Result, str::FromStr};
 
-use anchor_lang::{prelude::AccountMeta, InstructionData, ToAccountMetas};
+use anchor_lang::prelude::AccountMeta as AnchorAccountMeta;
+use anchor_lang::prelude::Pubkey as AnchorPubkey;
+use anchor_lang::{InstructionData, ToAccountMetas};
 use base64::{prelude::BASE64_STANDARD, Engine};
 use bytemuck::{bytes_of, Pod, Zeroable};
 use serde::Deserialize;
 use solana_client::client_error::reqwest;
+use solana_ed25519_program::{DATA_START, PUBKEY_SERIALIZED_SIZE, SIGNATURE_SERIALIZED_SIZE};
+use solana_sdk::message::AddressLookupTableAccount;
 use solana_sdk::{
-    address_lookup_table::AddressLookupTableAccount,
-    ed25519_instruction::{DATA_START, PUBKEY_SERIALIZED_SIZE, SIGNATURE_SERIALIZED_SIZE},
-    ed25519_program,
-    instruction::Instruction,
+    instruction::{AccountMeta, Instruction},
     pubkey::Pubkey,
 };
 use tuktuk_program::{tuktuk, TaskQueueV0, TaskV0, TransactionSourceV0};
+
+// ed25519 program ID: Ed25519SigVerify111111111111111111111111111
+const ED25519_PROGRAM_ID_ANCHOR: AnchorPubkey =
+    anchor_lang::pubkey!("Ed25519SigVerify111111111111111111111111111");
+
+fn from_anchor(pk: AnchorPubkey) -> Pubkey {
+    Pubkey::new_from_array(pk.to_bytes())
+}
+
+fn anchor_meta_to_sdk(m: AnchorAccountMeta) -> AccountMeta {
+    AccountMeta {
+        pubkey: from_anchor(m.pubkey),
+        is_signer: m.is_signer,
+        is_writable: m.is_writable,
+    }
+}
 
 use crate::{
     client::{GetAnchorAccount, LookupTableResolver},
@@ -79,15 +96,21 @@ pub async fn run_ix_with_free_tasks(
     let free_tasks = next_available
         .iter()
         .map(|id| AccountMeta {
-            pubkey: Pubkey::find_program_address(
-                &[b"task", task.task_queue.as_ref(), &id.to_le_bytes()],
-                &tuktuk_program::tuktuk::ID,
-            )
-            .0,
+            pubkey: from_anchor(
+                AnchorPubkey::find_program_address(
+                    &[b"task", task.task_queue.as_ref(), &id.to_le_bytes()],
+                    &tuktuk_program::tuktuk::ID,
+                )
+                .0,
+            ),
             is_signer: false,
             is_writable: true,
         })
         .collect::<Vec<_>>();
+
+    let task_queue_v3 = from_anchor(task.task_queue);
+    let task_key_anchor = AnchorPubkey::new_from_array(task_key.to_bytes());
+    let payer_anchor = AnchorPubkey::new_from_array(payer.to_bytes());
 
     match transaction {
         TransactionSourceV0::CompiledV0(transaction) => {
@@ -106,7 +129,7 @@ pub async fn run_ix_with_free_tasks(
                                     as usize);
 
                     AccountMeta {
-                        pubkey: *acc,
+                        pubkey: from_anchor(*acc),
                         is_signer: false,
                         is_writable,
                     }
@@ -116,18 +139,19 @@ pub async fn run_ix_with_free_tasks(
             let ix_accounts = tuktuk_program::client::accounts::RunTaskV0 {
                 rent_refund: task.rent_refund,
                 task_queue: task.task_queue,
-                task: task_key,
-                crank_turner: payer,
-                system_program: solana_sdk::system_program::id(),
-                sysvar_instructions: solana_sdk::sysvar::instructions::id(),
+                task: task_key_anchor,
+                crank_turner: payer_anchor,
+                system_program: anchor_lang::system_program::ID,
+                sysvar_instructions: anchor_lang::solana_program::sysvar::instructions::ID,
             };
 
-            let all_accounts = [
-                ix_accounts.to_account_metas(None),
-                remaining_accounts,
-                free_tasks,
-            ]
-            .concat();
+            let all_accounts: Vec<AccountMeta> = ix_accounts
+                .to_account_metas(None)
+                .into_iter()
+                .map(anchor_meta_to_sdk)
+                .chain(remaining_accounts)
+                .chain(free_tasks)
+                .collect();
 
             let lookup_tables = lut_resolver
                 .resolve_lookup_tables(lookup_table_pubkeys)
@@ -135,7 +159,7 @@ pub async fn run_ix_with_free_tasks(
 
             Ok(RunTaskResult {
                 instructions: vec![Instruction {
-                    program_id: tuktuk_program::tuktuk::ID,
+                    program_id: from_anchor(tuktuk_program::tuktuk::ID),
                     accounts: all_accounts,
                     data: tuktuk::client::args::RunTaskV0 {
                         args: tuktuk_program::types::RunTaskArgsV0 {
@@ -151,7 +175,7 @@ pub async fn run_ix_with_free_tasks(
         TransactionSourceV0::RemoteV0 { signer, url } => {
             // Fetch the remote transaction
             let remote_transaction =
-                fetch_remote_transaction(&task.task_queue, &task_key, &task.queued_at, url).await?;
+                fetch_remote_transaction(&task_queue_v3, &task_key, &task.queued_at, url).await?;
             let message = remote_transaction.transaction;
             let signature = remote_transaction.signature;
             let mut instruction_data = Vec::with_capacity(
@@ -188,30 +212,32 @@ pub async fn run_ix_with_free_tasks(
             let all_lut_pubkeys = [lookup_table_pubkeys, remote_transaction.lookup_tables].concat();
             let lookup_tables = lut_resolver.resolve_lookup_tables(all_lut_pubkeys).await?;
 
+            let run_task_accounts: Vec<AccountMeta> = tuktuk::client::accounts::RunTaskV0 {
+                rent_refund: task.rent_refund,
+                task_queue: task.task_queue,
+                task: task_key_anchor,
+                crank_turner: payer_anchor,
+                system_program: anchor_lang::system_program::ID,
+                sysvar_instructions: anchor_lang::solana_program::sysvar::instructions::ID,
+            }
+            .to_account_metas(None)
+            .into_iter()
+            .map(anchor_meta_to_sdk)
+            .chain(remote_transaction.remaining_accounts)
+            .chain(free_tasks)
+            .collect();
+
             Ok(RunTaskResult {
                 lookup_tables,
                 instructions: vec![
                     Instruction {
-                        program_id: ed25519_program::ID,
+                        program_id: from_anchor(ED25519_PROGRAM_ID_ANCHOR),
                         accounts: vec![],
                         data: instruction_data,
                     },
                     Instruction {
-                        program_id: tuktuk_program::tuktuk::ID,
-                        accounts: [
-                            tuktuk::client::accounts::RunTaskV0 {
-                                rent_refund: task.rent_refund,
-                                task_queue: task.task_queue,
-                                task: task_key,
-                                crank_turner: payer,
-                                system_program: solana_sdk::system_program::id(),
-                                sysvar_instructions: solana_sdk::sysvar::instructions::id(),
-                            }
-                            .to_account_metas(None),
-                            remote_transaction.remaining_accounts,
-                            free_tasks,
-                        ]
-                        .concat(),
+                        program_id: from_anchor(tuktuk_program::tuktuk::ID),
+                        accounts: run_task_accounts,
                         data: tuktuk::client::args::RunTaskV0 {
                             args: tuktuk_program::types::RunTaskArgsV0 {
                                 free_task_ids: next_available.clone(),
@@ -238,8 +264,9 @@ pub async fn run_ix(
         .await?
         .ok_or_else(|| Error::AccountNotFound)?;
 
+    let task_queue_key = from_anchor(task.task_queue);
     let task_queue: TaskQueueV0 = client
-        .anchor_account(&task.task_queue)
+        .anchor_account(&task_queue_key)
         .await?
         .ok_or_else(|| Error::AccountNotFound)?;
 
@@ -252,12 +279,17 @@ pub async fn run_ix(
         rand::random_range(0..task_queue.task_bitmap.len()),
     )?;
 
+    let lookup_table_pubkeys: Vec<Pubkey> = task_queue
+        .lookup_tables
+        .iter()
+        .map(|p| from_anchor(*p))
+        .collect();
     run_ix_with_free_tasks(
         task_key,
         &task,
         payer,
         next_available,
-        task_queue.lookup_tables.clone(),
+        lookup_table_pubkeys,
         lut_resolver,
     )
     .await

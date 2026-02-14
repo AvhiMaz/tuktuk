@@ -20,7 +20,11 @@ thiserror = "1"
 anchor-lang = { workspace = true }
 solana-quic-client = { workspace = true }
 solana-client = { workspace = true }
-solana-transaction-status-client-types = "2.2.1"
+solana-transaction-status-client-types = "3"
+solana-commitment-config = { workspace = true }
+solana-compute-budget-interface = { workspace = true }
+solana-system-interface = { workspace = true, features = ["bincode"] }
+solana-address-lookup-table-interface = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 tokio = { workspace = true }

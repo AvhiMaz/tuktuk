@@ -11,6 +11,10 @@ use crate::{
     serde::{print_json, serde_pubkey},
 };
 
+fn ap(pk: anchor_lang::prelude::Pubkey) -> Pubkey {
+    Pubkey::from(pk.to_bytes())
+}
+
 #[derive(Debug, Args)]
 pub struct TuktukConfigCmd {
     #[command(subcommand)]
@@ -67,7 +71,7 @@ impl TuktukConfigCmd {
 
                 print_json(&TuktukConfig {
                     pubkey: tuktuk_config_key,
-                    authority: tuktuk_config.authority,
+                    authority: ap(tuktuk_config.authority),
                     bump_seed: tuktuk_config.bump_seed,
                 })?;
             }

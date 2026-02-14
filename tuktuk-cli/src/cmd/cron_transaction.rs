@@ -71,7 +71,7 @@ impl CronTransactionCmd {
                         index: *index,
                         transaction_source: TransactionSourceV0::RemoteV0 {
                             url: url.to_string(),
-                            signer: *signer,
+                            signer: anchor_lang::prelude::Pubkey::new_from_array(signer.to_bytes()),
                         },
                     },
                 )?;

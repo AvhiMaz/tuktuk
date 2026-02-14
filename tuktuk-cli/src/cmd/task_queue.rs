@@ -2,9 +2,8 @@ use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use serde::Serialize;
-use solana_sdk::{
-    instruction::Instruction, pubkey::Pubkey, signer::Signer, system_instruction::transfer,
-};
+use solana_sdk::{instruction::Instruction, pubkey::Pubkey, signer::Signer};
+use solana_system_interface::instruction::transfer;
 use tuktuk::task_queue_name_mapping_key;
 use tuktuk_program::TaskQueueV0;
 use tuktuk_sdk::prelude::*;
@@ -15,6 +14,13 @@ use crate::{
     result::Result,
     serde::{print_json, serde_pubkey},
 };
+
+fn ap(pk: anchor_lang::prelude::Pubkey) -> Pubkey {
+    Pubkey::from(pk.to_bytes())
+}
+fn pa(pk: Pubkey) -> anchor_lang::prelude::Pubkey {
+    anchor_lang::prelude::Pubkey::new_from_array(pk.to_bytes())
+}
 
 #[derive(Debug, Args)]
 pub struct TaskQueueCmd {
@@ -119,7 +125,7 @@ impl TaskQueueArg {
                 .anchor_account(&task_queue_name_mapping_key(&tuktuk_config_key, name))
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("Task queue not found"))?;
-            Ok(Some(mapping.task_queue))
+            Ok(Some(ap(mapping.task_queue)))
         } else {
             Ok(None)
         }
@@ -158,7 +164,12 @@ impl TaskQueueCmd {
                         capacity: *capacity,
                         min_crank_reward: *min_crank_reward,
                         name: name.clone(),
-                        lookup_tables: lookup_tables.clone().unwrap_or_default(),
+                        lookup_tables: lookup_tables
+                            .clone()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(pa)
+                            .collect(),
                         stale_task_age: *stale_task_age,
                     },
                     *update_authority,
@@ -194,7 +205,7 @@ impl TaskQueueCmd {
                     id: task_queue.id,
                     name: name.clone(),
                     capacity: task_queue.capacity,
-                    update_authority: task_queue.update_authority,
+                    update_authority: ap(task_queue.update_authority),
                     min_crank_reward: task_queue.min_crank_reward,
                     balance: task_queue_balance,
                     stale_task_age: *stale_task_age,
@@ -221,8 +232,10 @@ impl TaskQueueCmd {
                     tuktuk_program::types::UpdateTaskQueueArgsV0 {
                         capacity: *capacity,
                         min_crank_reward: *min_crank_reward,
-                        lookup_tables: lookup_tables.clone(),
-                        update_authority: *update_authority,
+                        lookup_tables: lookup_tables
+                            .as_ref()
+                            .map(|v| v.iter().copied().map(pa).collect()),
+                        update_authority: update_authority.map(pa),
                         stale_task_age: *stale_task_age,
                     },
                 )
@@ -255,7 +268,7 @@ impl TaskQueueCmd {
                     pubkey: task_queue_key,
                     id: task_queue.id,
                     capacity: task_queue.capacity,
-                    update_authority: task_queue.update_authority,
+                    update_authority: ap(task_queue.update_authority),
                     name: task_queue.name,
                     min_crank_reward: task_queue.min_crank_reward,
                     balance: task_queue_balance,

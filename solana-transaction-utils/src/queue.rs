@@ -4,9 +4,8 @@ use futures::stream::{FuturesUnordered, StreamExt};
 use itertools::Itertools;
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{
-    address_lookup_table::AddressLookupTableAccount,
     instruction::Instruction,
-    message::{v0, VersionedMessage},
+    message::{v0, AddressLookupTableAccount, VersionedMessage},
     signature::Keypair,
     signer::Signer,
     transaction::{TransactionError, VersionedTransaction},
@@ -122,7 +121,7 @@ pub async fn create_transaction_queue<T: Send + Clone + 'static + Sync>(
             let compute_budget_ix = compute_budget_instruction(compute_units);
             // Replace or insert compute budget instruction
             if let Some(pos) = updated_instructions.iter().position(|ix| {
-                ix.program_id == solana_sdk::compute_budget::id()
+                ix.program_id == solana_compute_budget_interface::id()
                     && ix.data.first() == compute_budget_ix.data.first()
             }) {
                 updated_instructions[pos] = compute_budget_ix; // Replace existing
@@ -144,7 +143,11 @@ pub async fn create_transaction_queue<T: Send + Clone + 'static + Sync>(
                 fee
             };
 
-            Ok((updated_instructions, sim_result.value.err, fee))
+            Ok((
+                updated_instructions,
+                sim_result.value.err.map(Into::into),
+                fee,
+            ))
         }
         .await;
 

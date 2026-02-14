@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
-use anchor_lang::pubkey;
 use futures::TryStreamExt;
-use solana_sdk::pubkey::Pubkey;
+use solana_sdk::{pubkey, pubkey::Pubkey};
 use tokio::sync::watch::Sender;
 use tokio_graceful_shutdown::SubsystemHandle;
 use tracing::{error, info};
@@ -29,7 +28,7 @@ pub async fn track(
         move |(acc, _update_type)| {
             let now_tx = now_tx.clone();
             async move {
-                match bincode::deserialize::<solana_sdk::clock::Clock>(&acc.data) {
+                match bincode::deserialize::<solana_clock::Clock>(&acc.data) {
                     Ok(c) => {
                         if now_tx.send(c.unix_timestamp as u64).is_err() {
                             error!("Failed to send clock update - receiver dropped");

@@ -8,8 +8,9 @@ use futures::{
 };
 use solana_account_decoder_client_types::{UiAccount, UiAccountEncoding};
 use solana_client::nonblocking::rpc_client::RpcClient;
+use solana_commitment_config::CommitmentConfig;
 use solana_rpc_client_api::config::RpcAccountInfoConfig;
-use solana_sdk::{account::Account, commitment_config::CommitmentConfig, pubkey::Pubkey};
+use solana_sdk::{account::Account, pubkey::Pubkey};
 use tokio::{
     sync::{broadcast, Mutex},
     time::interval,
@@ -27,10 +28,11 @@ pub struct PubsubTracker {
 }
 
 fn account_from_ui_account(value: &UiAccount) -> Account {
+    let owner = solana_sdk::pubkey::Pubkey::from_str(&value.owner).unwrap_or_default();
     Account {
         lamports: value.lamports,
         data: value.data.decode().unwrap_or_default(),
-        owner: Pubkey::from_str(&value.owner).unwrap_or_default(),
+        owner,
         executable: value.executable,
         rent_epoch: value.rent_epoch,
     }
@@ -73,7 +75,7 @@ impl PubsubTracker {
         let (subscription, unsub) = self
             .pubsub
             .account_subscribe(
-                &solana_pubkey::Pubkey::from_str(&pubkey.to_string())?,
+                &pubkey,
                 Some(RpcAccountInfoConfig {
                     commitment: Some(self.commitment),
                     encoding: Some(UiAccountEncoding::Base64Zstd),

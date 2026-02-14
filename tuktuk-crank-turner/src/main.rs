@@ -7,7 +7,8 @@ use metrics::{register_custom_metrics, REGISTRY};
 use profitability::TaskQueueProfitability;
 use settings::Settings;
 use solana_client::nonblocking::rpc_client::RpcClient;
-use solana_sdk::{commitment_config::CommitmentConfig, signature::Keypair, signer::EncodableKey};
+use solana_commitment_config::CommitmentConfig;
+use solana_sdk::{signature::Keypair, signer::EncodableKey};
 use solana_transaction_utils::{
     queue::{create_transaction_queue_handles, TransactionQueueArgs},
     sender::TransactionSender,
